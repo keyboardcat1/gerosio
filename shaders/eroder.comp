@@ -1,0 +1,156 @@
+// MIT License
+//
+// Copyright (c) 2023 Schott
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// ~ Modified ~
+// Source: https://github.com/H-Schott/StreamPowerErosion
+
+
+#version 450 core
+
+layout(constant_id = 0) const int nx = 128;
+layout(constant_id = 1) const int ny = 128;
+
+layout(binding = 0) uniform UniformBufferObject {
+    int erosionMode;
+    float cellSize;
+    float u;
+    float k;
+    float k_d;
+    float k_h;
+    float p_sa;
+    float p_sl;
+    float dt;
+} params;
+
+layout(binding = 1, std430) readonly buffer upliftBuffer { float u[]; };
+
+layout(binding = 2, std430) readonly buffer heightBufferIn { float h_in[]; };
+layout(binding = 3, std430) readonly buffer drainageAreaBufferIn { float da_in[]; };
+
+layout(binding = 4, std430) writeonly buffer heightBufferOut { float h_out[]; };
+layout(binding = 5, std430) writeonly buffer drainageAreaBufferOut { float da_out[]; };
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+
+const ivec2 next8[8] = ivec2[8](ivec2(0, 1), ivec2(1, 1), ivec2(1, 0), ivec2(1, -1),
+                                ivec2(0, -1), ivec2(-1, -1), ivec2(-1, 0), ivec2(-1, 1));
+
+
+int toIndex(int i, int j) { return i + nx * j; }
+int toIndex(ivec2 p) { return p.x + nx * p.y; }
+
+float slope(ivec2 p, ivec2 q) {
+    if (p.x < 0 || p.x >= nx || p.y < 0 || p.y >= ny) return 0.0;
+    if (q.x < 0 || q.x >= nx || q.y < 0 || q.y >= ny) return 0.0;
+    if (p == q) return 0.0;
+    int index_p = toIndex(p.x, p.y);
+    int index_q = toIndex(q.x, q.y);
+    float d = params.cellSize * length(vec2(p)-vec2(q));
+    return (h_in[index_q] - h_in[index_p]) / d;
+}
+
+
+float laplacian_h(ivec2 p) {
+    float lapl = 0.0;
+    int i = p.x;
+    int j = p.y;
+
+    if (i == 0)
+        lapl += (h_in[toIndex(i, j)] - 2.0 * h_in[toIndex(i + 1, j)] + h_in[toIndex(i + 2, j)]);
+    else if (i == nx - 1)
+        lapl += (h_in[toIndex(i, j)] - 2.0 * h_in[toIndex(i - 1, j)] + h_in[toIndex(i - 2, j)]);
+    else
+        lapl += (h_in[toIndex(i + 1, j)] - 2.0 * h_in[toIndex(i, j)] + h_in[toIndex(i - 1, j)]);
+
+    if (j == 0)
+        lapl += (h_in[toIndex(i, j)] - 2.0 * h_in[toIndex(i, j + 1)] + h_in[toIndex(i, j + 2)]);
+    else if (j == ny - 1)
+        lapl += (h_in[toIndex(i, j)] - 2.0 * h_in[toIndex(i, j - 1)] + h_in[toIndex(i, j - 2)]);
+    else
+        lapl += (h_in[toIndex(i, j + 1)] - 2.0 * h_in[toIndex(i, j)] + h_in[toIndex(i, j - 1)]);
+
+    lapl /= params.cellSize*params.cellSize;
+
+    return lapl;
+}
+
+ivec2 getOffsetToDownstream(ivec2 p) {
+    ivec2 d = ivec2(0, 0);
+    float maxSlope = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float ss = slope(p + next8[i], p);
+        if (ss > maxSlope) {
+            maxSlope = ss;
+            d = next8[i];
+        }
+    }
+    return d;
+}
+
+float getDiffDrainageArea(ivec2 p) {
+    float water = 0.0;
+    for (int i = 0; i < 8; i++) {
+        ivec2 q = p + next8[i];
+        ivec2 fd = getOffsetToDownstream(q);
+        if (q + fd == p) {
+            water += q.x < 0 || q.x >= nx || q.y < 0 || q.y >= ny ? 0.0 : da_in[toIndex(q)];
+        }
+    }
+    return water;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= nx || p.y >= ny) return;
+
+    int id = toIndex(p);
+
+    // Border nodes are fixed to zero (elevation and drainage)
+    if (p.x == 0 || p.x == nx - 1 || p.y == 0 || p.y == ny - 1) {
+        h_out[id] = 0.0;
+        da_out[id] = sqrt(2.0) * params.cellSize;
+        return;
+    }
+
+    float h = h_in[id];
+    float da = sqrt(2.0) * params.cellSize + getDiffDrainageArea(p);
+   
+    // Erosion at p (relative to steepest)
+    ivec2 downstream = p+getOffsetToDownstream(p);
+    float pslope = abs(slope(downstream, p));
+
+    float spe = params.k * pow(da, params.p_sa) * pow(pslope, params.p_sl);
+
+    
+    if (params.erosionMode == 0)       // Stream power
+        h -= params.dt * (spe);
+    else if (params.erosionMode == 1)  // Stream power + Hillslope erosion (Laplacian)
+        h -= params.dt * (spe - params.k_h * laplacian_h(p));
+    else if (params.erosionMode == 2)  // Stream power + Hillslope erosion (Laplacian) + Debris flow
+        h -= params.dt * (spe - params.k_h * laplacian_h(p) - params.k_d * pslope);
+    h = max(h, h_in[toIndex(downstream)]);
+    h += params.dt * params.u * u[id];
+
+    h_out[id] = h;
+    da_out[id] = da;
+}

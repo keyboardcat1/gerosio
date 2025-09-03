@@ -1,0 +1,12 @@
+// AUTOMATICALLY GENERATED
+
+#include <cstdint>
+#include <vector>
+
+
+
+namespace ger::gpu::shaders {
+
+@EMBEDDED_SHADERS@
+
+}
