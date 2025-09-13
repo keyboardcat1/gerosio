@@ -12,16 +12,10 @@ namespace ger
 {
   struct GEROSIO_API Extent
   {
-    const uint32_t width, height;
+    uint32_t width, height;
     Extent(const uint32_t width, const uint32_t height) : width(width), height(height) {}
     inline size_t size() const { return width * height; }
 
-    bool operator==(const Extent& other) const {
-        return width == other.width && height == other.height;
-    }
-    
-    bool operator!=(const Extent& other) const {
-        return !(*this == other);
-    }
+    bool operator==(const Extent& other) const = default;
   };
 }

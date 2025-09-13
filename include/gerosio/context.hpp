@@ -9,9 +9,6 @@ namespace ger
   class GEROSIO_API Context
   {
   public:
-    
-
-    // Factory methods for different creation scenarios
     static Context createWithGPU(uint32_t physicalDeviceIndex = 0,
                                  std::optional<uint32_t> computeQueueFamilyIndex = std::nullopt);
 
@@ -26,7 +23,6 @@ namespace ger
 
     bool isGPUAvailable() const noexcept { return isGPUAvailable_; }
 
-    // Accessors with validation
     vk::Instance instance() const noexcept { return instance_; }
     vk::PhysicalDevice physicalDevice() const noexcept { return physicalDevice_; }
     vk::Device device() const noexcept { return device_; }

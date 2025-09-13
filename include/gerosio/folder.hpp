@@ -17,9 +17,9 @@ namespace ger
 
     struct Data
     {
-      PreSkeleton &preSkeleton;
-      std::span<float> uplift;
+      const PreSkeleton &preSkeleton;
       std::span<const float> compression;
+      std::span<float> uplift;
     };
 
     struct Config
@@ -55,22 +55,23 @@ namespace ger
       std::array<float, 10> normDirs;
     };
 
-    const Extent extent;
-    const Mesh &mesh;
+    const Extent extent() const { return extent_; }
+    const Mesh &mesh() const { return mesh_.get(); }
+
     const std::vector<PreEdge> &preEdges() const { return preEdges_; }
     const std::vector<uint32_t> &renderedIdx() const { return renderedIdx_; }
     const std::vector<uint32_t> &renderedStr() const { return renderedStr_; }
 
-    PreSkeleton(const Extent extent, const Mesh &mesh);
+    PreSkeleton(const Extent extent, Mesh &mesh);
     ~PreSkeleton();
 
   private:
+    Extent extent_;
+    std::reference_wrapper<Mesh> mesh_;
+
     std::vector<PreEdge> preEdges_;
     std::vector<uint32_t> renderedIdx_;
     std::vector<uint32_t> renderedStr_;
   };
-
-  void jumpFloodAlgorithm(std::span<float> output, std::span<const float> input,
-                          int width, int height);
 
 }

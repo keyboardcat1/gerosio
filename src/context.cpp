@@ -26,7 +26,7 @@ namespace ger
     }
     return static_cast<uint32_t>(std::distance(queueFamilyProperties.begin(), computeQueueFamilyProperty));
   }
-  // Private constructor
+  
   Context::Context(vk::Instance instance,
                    vk::PhysicalDevice physicalDevice,
                    vk::Device device,
@@ -99,10 +99,8 @@ namespace ger
 #if !defined(NDEBUG)
       std::cerr << "Error during Vulkan cleanup: " << e.what() << std::endl;
 #endif
-      // Continue with cleanup despite errors
     }
 
-    // Reset all members
     physicalDevice_ = nullptr;
     queue_ = nullptr;
     computeQueueFamilyIndex_ = UINT32_MAX;
@@ -112,7 +110,6 @@ namespace ger
 
   void Context::moveFrom(Context &&other) noexcept
   {
-    // Transfer ownership
     instance_ = other.instance_;
     physicalDevice_ = other.physicalDevice_;
     device_ = other.device_;
@@ -122,7 +119,6 @@ namespace ger
     managesResources_ = other.managesResources_;
     isGPUAvailable_ = other.isGPUAvailable_;
 
-    // Reset source object
     other.instance_ = nullptr;
     other.physicalDevice_ = nullptr;
     other.device_ = nullptr;
@@ -132,18 +128,6 @@ namespace ger
     other.managesResources_ = false;
     other.isGPUAvailable_ = false;
   }
-
-  // uint32_t Context::findComputeQueueFamilyIndex(const std::vector<vk::QueueFamilyProperties> &queueFamilyProperties)
-  // {
-  //   for (uint32_t i = 0; i < queueFamilyProperties.size(); ++i)
-  //   {
-  //     if (queueFamilyProperties[i].queueFlags & vk::QueueFlagBits::eCompute)
-  //     {
-  //       return i;
-  //     }
-  //   }
-  //   throw std::runtime_error("No compute queue family found");
-  // }
 
   Context Context::createFromExisting(vk::Instance instance,
                                       vk::PhysicalDevice physicalDevice,
@@ -175,16 +159,13 @@ namespace ger
     {
       VULKAN_HPP_DEFAULT_DISPATCHER.init();
 
-      // Instance creation
       std::vector<const char *> instanceLayerNames;
       std::vector<const char *> instanceExtensionNames;
 
 #if !defined(NDEBUG)
-      // Validation layers and debug utils in debug builds
       instanceLayerNames.push_back("VK_LAYER_KHRONOS_validation");
       instanceExtensionNames.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
-      // Verify layers are available
       auto availableLayers = vk::enumerateInstanceLayerProperties();
       for (const char *layerName : instanceLayerNames)
       {
@@ -206,7 +187,6 @@ namespace ger
       vk::Instance instance = vk::createInstance(instanceCreateInfo);
       VULKAN_HPP_DEFAULT_DISPATCHER.init(instance);
 
-      // Debug messenger (debug builds only)
       vk::DebugUtilsMessengerEXT debugMessenger = nullptr;
 #if !defined(NDEBUG)
       vk::DebugUtilsMessageSeverityFlagsEXT severityFlags(
@@ -222,7 +202,6 @@ namespace ger
           vk::DebugUtilsMessengerCreateInfoEXT({}, severityFlags, messageTypeFlags, &debugMessageFunc));
 #endif
 
-      // Physical device
       auto physicalDevices = instance.enumeratePhysicalDevices();
       if (physicalDeviceIndex >= physicalDevices.size())
       {
@@ -230,26 +209,20 @@ namespace ger
       }
       vk::PhysicalDevice physicalDevice = physicalDevices[physicalDeviceIndex];
 
-      // Queue family index
       uint32_t queueIndex = computeQueueFamilyIndex.value_or(
           findComputeQueueFamilyIndex(physicalDevice.getQueueFamilyProperties()));
 
-      // Device creation
       float queuePriority = 1.0f;
       vk::DeviceQueueCreateInfo queueCreateInfo({}, queueIndex, 1, &queuePriority);
       vk::Device device = physicalDevice.createDevice(vk::DeviceCreateInfo({}, queueCreateInfo));
 
-      // Queue
       vk::Queue queue = device.getQueue(queueIndex, 0);
 
       return Context(instance, physicalDevice, device, queue, queueIndex, true, debugMessenger);
     }
     catch (const std::exception &e)
     {
-#if !defined(NDEBUG)
-      std::cerr << "Failed to create Vulkan context: " << e.what() << std::endl;
-#endif
-      throw; // Re-throw for caller to handle
+      throw std::runtime_error("Failed to create Vulkan context.");
     }
   }
 }

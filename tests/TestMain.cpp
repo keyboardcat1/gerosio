@@ -11,69 +11,13 @@
 #include <vector>
 #include <fstream>
 #include <limits>
+#include <future>
 
 void write_grayscale_image(
     std::span<const float> pixels,
     int width,
     int height,
     const std::string &filepath);
-
-void drawEdge(
-    std::span<float> pixels,
-    int width,
-    int height,
-    float x0, float y0, // Changed from size_t indices
-    float x1, float y1  // to float coordinates
-)
-{
-  // Convert float coordinates to integer pixel positions
-  int ix0 = static_cast<int>(std::floor(x0 * width));
-  int iy0 = static_cast<int>(std::floor(y0 * height));
-  int ix1 = static_cast<int>(std::floor(x1 * width));
-  int iy1 = static_cast<int>(std::floor(y1 * height));
-
-  if (ix0 < 0 || ix0 >= width || iy0 < 0 || iy0 >= height)
-    return;
-  if (ix1 < 0 || ix1 >= width || iy1 < 0 || iy1 >= height)
-    return;
-
-  // Bresenham's line algorithm
-  int dx = std::abs(ix1 - ix0);
-  int dy = std::abs(iy1 - iy0);
-  int sx = (ix0 < ix1) ? 1 : -1;
-  int sy = (iy0 < iy1) ? 1 : -1;
-  int err = dx - dy;
-
-  int x = ix0;
-  int y = iy0;
-
-  while (true)
-  {
-    // Convert coordinates to index and set pixel
-    size_t index = y * width + x;
-    if (index < pixels.size())
-    {
-      pixels[index] = 1.0f; // Set to maximum intensity
-    }
-
-    // Check if we reached the end point
-    if (x == ix1 && y == iy1)
-      break;
-
-    // Bresenham error calculation
-    int e2 = 2 * err;
-    if (e2 > -dy)
-    {
-      err -= dy;
-      x += sx;
-    }
-    if (e2 < dx)
-    {
-      err += dx;
-      y += sy;
-    }
-  }
-}
 
 int main()
 {
@@ -82,118 +26,124 @@ int main()
 
   ger::Extent extent(512, 512);
   size_t size = extent.size();
+  std::cout << "w: " << extent.width << ", h: " << extent.height << std::endl;
 
-  // ger::Mesh mesh = ger::Mesh::createPoissonDiskSampled(0.04);
-  // const auto &points = mesh.points();
-  // const auto &triangles = mesh.triangles();
-  // std::cout << "Edge count: " << mesh.halfEdges().size() / 2 << std::endl;
+  ger::Context gpuContext = ger::Context::createWithGPU();
+  ger::Context cpuContext = ger::Context::createWithoutGPU();
 
-  // std::vector<float> image(extent.size(), std::numeric_limits<float>::max());
-  // std::span<float> imageSpan(image.data(), image.size());
+  std::vector<float> compression(size * 2, 0.0f);
+  std::span<float> compressionSpan(compression.data(), compression.size());
+  std::vector<float> uplift(size, 0.0f);
+  std::span<float> upliftSpan(uplift.data(), uplift.size());
+  std::vector<float> uplift2(size, 0.0f);
+  std::span<float> upliftSpan2(uplift2.data(), uplift2.size());
 
-  // for (int i = 0; i < triangles.size() / 3; i++)
-  // {
-  //     size_t index0 = triangles[i * 3 + 0];
-  //     size_t index1 = triangles[i * 3 + 1];
-  //     size_t index2 = triangles[i * 3 + 2];
+  for (int i = 0; i < size; ++i)
+  {
 
-  //     const float *p0 = &points[2 * index0]; // Each point has 2 coordinates (x,y)
-  //     const float *p1 = &points[2 * index1];
-  //     const float *p2 = &points[2 * index2];
+    float x = (float)(i / extent.width) / (float)extent.width - 0.5f;
+    float y = (float)(i % extent.width) / (float)extent.height - 0.5f;
+    float C_x = y + 0.5f;
+    float C_y = y + x;
+    compression[2 * i] = C_x, compression[2 * i + 1] = C_y;
+  }
 
-  //     drawEdge(imageSpan, extent.width, extent.height, p0[0], p0[1], p1[0], p1[1]);
-  //     drawEdge(imageSpan, extent.width, extent.height, p1[0], p1[1], p2[0], p2[1]);
-  //     drawEdge(imageSpan, extent.width, extent.height, p2[0], p2[1], p0[0], p0[1]);
-  // }
+  auto mesh = ger::Mesh::createPoissonDiskSampled(0.15);
+  auto preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
 
-  // auto start = std::chrono::steady_clock::now();
-  // ger::Folder::PreSkeleton preSkeleton(extent, mesh);
-  // std::cout << "Pre-skeleton compute time: " << std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count() << " [µs]" << std::endl;
+  std::promise<void> promise;
+  std::future<void> future = promise.get_future();
 
-  // ger::Context cpuContext = ger::Context::createWithoutGPU();
-  // ger::Folder folder(cpuContext, extent);
-  // std::vector<float> compression(extent.size() * 2, 1.0f);
+  ger::Folder folder(cpuContext, extent);
+  folder.fold(
+      {
+          .preSkeleton = preSkeleton,
+          .compression = compressionSpan,
+          .uplift = upliftSpan,
+      },
+      {1.5f},
+      [&promise](auto out)
+      {
+        promise.set_value();
+      });
+  future.wait();
 
-  // folder.fold(
-  //     {
-  //         .preSkeleton = preSkeleton,
-  //         .uplift = imageSpan,
-  //         .compression = std::span(compression.data(), compression.size()),
-  //     },
-  //     {1.0f},
-  //     [&imageSpan, extent](auto out)
-  //     {
-  //       write_grayscale_image(imageSpan, extent.width, extent.height, "points.pgm");
-  //     });
+  mesh = ger::Mesh::createPoissonDiskSampled(0.10);
+  preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
 
-  //     std::vector<float> height(size, 0.0), drainageArea(size, 0.0), uplift(size, 0.0);
-  //     std::span<float> heightSpan(height.data(), size), drainageAreaSpan(drainageArea.data(), size), upliftSpan(uplift.data(), size);
+  promise = std::promise<void>();
+  future = promise.get_future();
 
-  //     for (int i = 0; i < extent.width; i++) for (int j = 0; j < extent.height; j++) {
-  //         float u = std::pow(std::sin(i/64.0+j/128.0),2.0);
-  //         uplift[i+j*extent.width] = u;
-  //     }
+  folder.fold(
+      {
+          .preSkeleton = preSkeleton,
+          .compression = compressionSpan,
+          .uplift = upliftSpan2,
+      },
+      {1.5f},
+      [&promise](auto out)
+      {
+        promise.set_value();
+      });
+  future.wait();
 
-  ger::Context context = ger::Context::createWithGPU();
+  std::transform(uplift.begin(), uplift.end(), uplift2.begin(), uplift.begin(), std::plus<float>()); // plus in fold()?
 
-  std::vector<float>
-      height(size, 0.0),
-      drainageArea(size, 0.0),
-      uplift(size);
+  mesh = ger::Mesh::createPoissonDiskSampled(0.015);
+  preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
 
-  for (int i = 0; i < extent.width; i++)
-    for (int j = 0; j < extent.height; j++)
-    {
-      float u = std::pow(std::sin(i / 64.0 + j / 128.0), 2.0);
-      uplift[i + j * extent.width] = u;
-    }
+  promise = std::promise<void>();
+  future = promise.get_future();
+
+  folder.fold(
+      {
+          .preSkeleton = preSkeleton,
+          .compression = compressionSpan,
+          .uplift = upliftSpan2,
+      },
+      {0.5f},
+      [&promise](auto out)
+      {
+        promise.set_value();
+      });
+  future.wait();
+
+  std::transform(uplift.begin(), uplift.end(), uplift2.begin(), uplift.begin(), std::plus<float>()); // plus in fold()?
+
+  write_grayscale_image(uplift, extent.height, extent.width, "uplift.pgm");
+
+  std::vector<float> height(size, 0.0);
+  std::span<float> heightSpan(height.data(), height.size());
+  std::vector<float> drainageArea(size, 0.0);
+  std::span<float> drainageAreaSpan(drainageArea.data(), drainageArea.size());
 
   ger::Eroder::Config config{
-      .iters = 1500,
+      .iters = 2000,
       .erosionMode = ger::Eroder::DEBRIS_FLOW,
-      .u = 20.0f,
-      .k_d = 1.0f,
-      .k_h = 0.5f};
+      .cellSize = 500.0f,
+      .u = 0.1f,
+      .k = 0.005f,
+      .k_d = 0.00f,
+      .k_h = 0.00};
 
-  ger::Eroder eroder = ger::Eroder(context, extent);
+  promise = std::promise<void>();
+  future = promise.get_future();
 
-  auto start = std::chrono::steady_clock::now();
+  ger::Eroder eroder(gpuContext, extent);
   eroder.erode(
-      {std::span(uplift.data(), uplift.size()),
-       std::span(height.data(), height.size()),
-       std::span(drainageArea.data(), drainageArea.size())},
-      config,
-      [extent, &height, &drainageArea, &uplift, start, &config](ger::Eroder::Results out)
       {
-        std::cout << "Per iteration: " << std::chrono::duration_cast<std::chrono::microseconds>((std::chrono::steady_clock::now() - start) / config.iters).count() << " [µs]" << std::endl;
-        write_grayscale_image(std::span(uplift.data(), uplift.size()), extent.width, extent.height, "uplift.pgm");
-        write_grayscale_image(std::span(height.data(), height.size()), extent.width, extent.height, "height.pgm");
-        write_grayscale_image(std::span(drainageArea.data(), drainageArea.size()), extent.width, extent.height, "drainageArea.pgm");
+          .uplift = upliftSpan,
+          .height = heightSpan,
+          .drainageArea = drainageAreaSpan,
+      },
+      config,
+      [&promise](auto out)
+      {
+        promise.set_value();
       });
+  future.wait();
 
-  std::this_thread::sleep_for(std::chrono::seconds(3));
-
-  // ger::Context gpuContext(true);
-  // ger::Context cpuContext(false);
-  // ger::Eroder gpuEroder(gpuContext, extent);
-  // ger::Eroder cpuEroder(cpuContext, extent);
-  // cpuEroder.erode(
-  //     {heightSpan, drainageAreaSpan}, config,
-  //     [&](ger::Eroder::Results out) {
-  //         std::vector<float> cpuHeight = height;
-  //         std::fill(height.begin(), height.end(), 0.0f);
-  //         std::fill(drainageArea.begin(), drainageArea.end(), 0.0f);
-  //         gpuEroder.erode(
-  //             {heightSpan, drainageAreaSpan}, config,
-  //             [&, cpuHeight](ger::Eroder::Results out) {
-  //                 std::transform(height.begin(), height.end(), cpuHeight.begin(), height.begin(), std::minus<float>());
-  //                 write_grayscale_image(heightSpan, extent.width, extent.height, "diff.pgm");
-  //             }
-  //         );
-  //     }
-  // );
-
-  std::this_thread::sleep_for(std::chrono::seconds(3));
+  write_grayscale_image(heightSpan, extent.width, extent.height, "height.pgm");
 
   return EXIT_SUCCESS;
 }

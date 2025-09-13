@@ -53,13 +53,13 @@ namespace ger
     CPUStrategy(const Context &context, const Extent &extent);
     ~CPUStrategy();
 
-  private:
     void processTask(Task task) override;
 
+  private:
     void jumpFloodAlgorithm(std::vector<float> &distanceMap);
   };
 
-  Folder::PreSkeleton::PreSkeleton(const Extent extent, const Mesh &mesh) : extent(extent), mesh(mesh)
+  Folder::PreSkeleton::PreSkeleton(const Extent extent, Mesh &mesh) : extent_(extent), mesh_(mesh)
   {
     using namespace glm;
 
@@ -97,7 +97,7 @@ namespace ger
         // Set pixel if within bounds
         if (x >= 0 && x < extent.width && y >= 0 && y < extent.height)
         {
-          renderedStr_.push_back(x + extent.width * y);
+          renderedStr_.push_back(x + y * extent.width);
         }
 
         if (x == q_x && y == q_y)
@@ -125,7 +125,7 @@ namespace ger
 
     preEdges_.resize(halfEdges.size());
 
-    for (uint32_t i = 0; i < halfEdges.size(); i++)
+    for (uint32_t i = 0; i < halfEdges.size(); ++i)
     {
       uint32_t j = halfEdges[i];
       if (i > j)
@@ -136,7 +136,6 @@ namespace ger
       const uint32_t B_id = triangles[start + (i + 2) % 3];
       const uint32_t C_id = triangles[start + (i + 1) % 3];
 
-      // Get points with single memory access
       const float *pointA = &points[2 * A_id];
       const float *pointB = &points[2 * B_id];
       const float *pointC = &points[2 * C_id];
@@ -148,7 +147,6 @@ namespace ger
 
       if (j == UINT32_MAX)
       {
-        // Reflect point A across edge BC - optimized math
         vec2 BC = C - B;
         float t = dot(A - B, BC) / dot(BC, BC);
         D = 2.0f * (B + t * BC) - A;
@@ -188,7 +186,7 @@ namespace ger
     renderedIdx_.reserve(3 * triangles.size());
     renderedStr_.reserve(extent.size());
 
-    for (uint32_t i = 0; i < triangles.size() / 3; i++)
+    for (uint32_t i = 0; i < triangles.size() / 3; ++i)
     {
       const uint32_t A_id = triangles[3 * i + 0];
       const uint32_t B_id = triangles[3 * i + 1];
@@ -248,7 +246,7 @@ namespace ger
     {
       throw std::invalid_argument("Size of data.compression be at least 2*width*height.");
     }
-    if (data.preSkeleton.extent != extent)
+    if (data.preSkeleton.extent() != extent)
     {
       throw std::invalid_argument("data.preSkeleton.extent must be same as this->extent.");
     }
@@ -293,7 +291,8 @@ namespace ger
   void Folder::CPUStrategy::processTask(Task task)
   {
     const auto &preSkeleton = task.data.preSkeleton;
-    const auto compression = task.data.compression;
+    const auto &compression = task.data.compression;
+    const auto &uplift = task.data.uplift;
 
     auto draw = [&preSkeleton](uint32_t idx, std::vector<float> &skeleton)
     {
@@ -304,6 +303,7 @@ namespace ger
         if (id == UINT32_MAX)
           break;
         skeleton[id] = 0.0f;
+        ++i;
       }
     };
 
@@ -313,32 +313,31 @@ namespace ger
     // pre-compute compression magnitude
     std::vector<float> magn_compression;
     magn_compression.reserve(extent.size());
-    for (int i = 0; i < extent.size(); i++)
+    for (int i = 0; i < extent.size(); ++i)
     {
       magn_compression.push_back(glm::length(glm::vec2(compression[2 * i], compression[2 * i + 1])));
     }
 
-    for (uint32_t tri = 0; tri < preSkeleton.mesh.triangles().size() / 3; tri++)
+    for (uint32_t tri = 0; tri < preSkeleton.mesh().triangles().size() / 3; ++tri)
     {
       std::array<float, 3> energies{0.0f, 0.0f, 0.0f};
-      char configurationId = 0; // which edges are top, as in 0b101 means edge 1 and 3 are top
-      
+      char configurationId = 0b000; // which edges are top, as in 0b101 means edge 1 and 3 are top
       // for each edge in a triangle: compute energy and compare with dual energies to determine if part of top skeleton
-      for (int edge = 0; edge < 3; edge++)
+      for (int edge = 0; edge < 3; ++edge)
       {
-        bool isTop = false;
+        bool isTop = true;
         const PreSkeleton::PreEdge &preEdge = preSkeleton.preEdges()[3 * tri + edge];
         float energy = std::abs(glm::dot(
-            glm::vec2(compression[preEdge.centers[4]], compression[preEdge.centers[4] + 1]) / magn_compression[preEdge.centers[4]],
+            glm::vec2(compression[2 * preEdge.centers[4]], compression[2 * preEdge.centers[4] + 1]) / magn_compression[preEdge.centers[4]],
             glm::vec2(preEdge.normDirs[8], preEdge.normDirs[9])));
-        for (int dual = 0; dual < 4; dual++)
+        for (int dual = 0; dual < 4; ++dual)
         {
           float dualEnergy = std::abs(glm::dot(
-              glm::vec2(compression[preEdge.centers[dual]], compression[preEdge.centers[dual] + 1]) / magn_compression[preEdge.centers[dual]],
+              glm::vec2(compression[2 * preEdge.centers[dual]], compression[2 * preEdge.centers[dual] + 1]) / magn_compression[preEdge.centers[dual]],
               glm::vec2(preEdge.normDirs[2 * dual], preEdge.normDirs[2 * dual + 1])));
-          if (energy < dualEnergy)
+          if (energy > dualEnergy)
           {
-            isTop = true;
+            isTop = false;
             break;
           }
         }
@@ -376,26 +375,65 @@ namespace ger
       {
         draw(9 * tri + 2, topSkeleton);
       }
-      
-      jumpFloodAlgorithm(topSkeleton);
 
-      std::copy(topSkeleton.begin(), topSkeleton.end(), task.data.uplift.begin());
-
-      task.callback(Results{});
+      switch (configurationId)
+      {
+      case 0b001:
+        draw(9 * tri + 3, bottomSkeleton);
+        break;
+      case 0b010:
+        draw(9 * tri + 4, bottomSkeleton);
+        break;
+      case 0b100:
+        draw(9 * tri + 5, bottomSkeleton);
+        break;
+      case 0b101:
+        draw(9 * tri + 6, bottomSkeleton);
+        break;
+      case 0b011:
+        draw(9 * tri + 7, bottomSkeleton);
+        break;
+      case 0b110:
+        draw(9 * tri + 8, bottomSkeleton);
+        break;
+      default:
+        draw(9 * tri + 6, bottomSkeleton);
+        draw(9 * tri + 7, bottomSkeleton);
+        draw(9 * tri + 8, bottomSkeleton);
+        break;
+      }
     }
+    auto start = std::chrono::steady_clock::now();
+    jumpFloodAlgorithm(topSkeleton);
+    jumpFloodAlgorithm(bottomSkeleton);
+
+    for (int y = 0; y < extent.height; ++y)
+      for (int x = 0; x < extent.width; ++x)
+      {
+        auto id = x + y * extent.width;
+        float u  = 0.5f * task.config.foldingSpeed * magn_compression[id] * (1 + std::cos(M_PIf32 * topSkeleton[id] / (topSkeleton[id] + bottomSkeleton[id])));
+        u = std::isfinite(u) ? u : 0;
+        uplift[id] = u;
+      }
+
+    task.callback(Results{});
   }
 
   void Folder::CPUStrategy::jumpFloodAlgorithm(std::vector<float> &distanceMap)
   {
-    // invalid position: (-1, -1)
-    std::vector<glm::vec2> positions(extent.size(), glm::vec2(-1.0f, -1.0f));
-    std::vector<glm::vec2> tempPositions(extent.size());
+    const int width = extent.width;
+    const int height = extent.height;
+    const int size = width * height;
 
-    for (int y = 0; y < extent.height; ++y)
+    std::vector<glm::vec2> positions(size, glm::vec2(-1.0f, -1.0f));
+    std::vector<glm::vec2> tempPositions(size);
+
+#pragma omp parallel for collapse(2)
+    for (int y = 0; y < height; ++y)
     {
-      for (int x = 0; x < extent.width; ++x)
+      for (int x = 0; x < width; ++x)
       {
-        int idx = x + y * extent.width;
+        int idx = x + y * width;
         if (distanceMap[idx] == 0.0f)
         {
           positions[idx] = glm::vec2(x, y);
@@ -403,42 +441,45 @@ namespace ger
       }
     }
 
-    // S size as half the maximum dimension
-    int step = std::max(extent.width, extent.height) / 2;
+    int step = std::max(width, height) / 2;
+
+    const int dx_offsets[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+    const int dy_offsets[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 
     while (step >= 1)
     {
-      for (int y = 0; y < extent.height; ++y)
+#pragma omp parallel for collapse(2)
+      for (int y = 0; y < height; ++y)
       {
-        for (int x = 0; x < extent.width; ++x)
+        for (int x = 0; x < width; ++x)
         {
-          int currentIdx = x + y * extent.width;
+          int currentIdx = x + y * width;
           glm::vec2 bestPos = positions[currentIdx];
           float bestDist = (bestPos.x >= 0) ? glm::distance2(glm::vec2(x, y), bestPos) : std::numeric_limits<float>::max();
 
-          for (int dy = -1; dy <= 1; ++dy)
+          for (int i = 0; i < 8; ++i)
           {
-            for (int dx = -1; dx <= 1; ++dx)
+            int dx = dx_offsets[i];
+            int dy = dy_offsets[i];
+
+            int nx = x + dx * step;
+            int ny = y + dy * step;
+
+            if (nx >= 0 && nx < width && ny >= 0 && ny < height)
             {
-              if (dx == 0 && dy == 0)
-                continue;
+              int neighborIdx = nx + ny * width;
+              const glm::vec2 &neighborPos = positions[neighborIdx];
 
-              int nx = x + dx * step;
-              int ny = y + dy * step;
-
-              if (nx >= 0 && nx < extent.width && ny >= 0 && ny < extent.height)
+              if (neighborPos.x >= 0)
               {
-                int neighborIdx = nx + ny * extent.width;
-                const glm::vec2 &neighborPos = positions[neighborIdx];
+                float dx_val = x - neighborPos.x;
+                float dy_val = y - neighborPos.y;
+                float dist = dx_val * dx_val + dy_val * dy_val;
 
-                if (neighborPos.x >= 0)
+                if (dist < bestDist)
                 {
-                  float dist = glm::distance2(glm::vec2(x, y), neighborPos);
-                  if (dist < bestDist)
-                  {
-                    bestDist = dist;
-                    bestPos = neighborPos;
-                  }
+                  bestDist = dist;
+                  bestPos = neighborPos;
                 }
               }
             }
@@ -449,25 +490,26 @@ namespace ger
       }
 
       std::swap(positions, tempPositions);
-
       step /= 2;
     }
 
-    for (int y = 0; y < extent.height; ++y)
+#pragma omp parallel for collapse(2)
+    for (int y = 0; y < height; ++y)
     {
-      for (int x = 0; x < extent.width; ++x)
+      for (int x = 0; x < width; ++x)
       {
-        int idx = x + y * extent.width;
+        int idx = x + y * width;
         const glm::vec2 &pos = positions[idx];
 
         if (pos.x >= 0)
         {
-          distanceMap[idx] = glm::distance(glm::vec2(x, y), pos);
+          float dx = x - pos.x;
+          float dy = y - pos.y;
+          distanceMap[idx] = std::sqrt(dx * dx + dy * dy);
         }
         else
         {
-          // No seed point found
-          distanceMap[idx] = std::numeric_limits<float>::max();
+          distanceMap[idx] = 1.0f; // so that it doesn't break with -nan's
         }
       }
     }

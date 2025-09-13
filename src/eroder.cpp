@@ -260,7 +260,7 @@ namespace ger
     computeCmdBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
 
     bool pingPong = false;
-    for (int i = 0; i < task.config.iters; i++)
+    for (int i = 0; i < task.config.iters; ++i)
     {
       computeCmdBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, pipelineLayout, 0,
                                           descriptorSets[pingPong], {});
@@ -342,7 +342,7 @@ namespace ger
     layoutBindings[0] = vk::DescriptorSetLayoutBinding(
         0, vk::DescriptorType::eUniformBuffer, 1, vk::ShaderStageFlagBits::eCompute);
 
-    for (int i = 0; i < rowoBufferCount + 2 * rwBufferCount; i++)
+    for (int i = 0; i < rowoBufferCount + 2 * rwBufferCount; ++i)
     {
       layoutBindings[1 + i] = vk::DescriptorSetLayoutBinding(
           1 + i, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute);
@@ -393,13 +393,13 @@ namespace ger
     context.device().bindBufferMemory(uniformBuffer, uniformBufferMemory, 0);
     uniformBufferMaped = context.device().mapMemory(uniformBufferMemory, 0, sizeof(UniformBufferObject));
 
-    for (int i = 0; i < rowoBufferCount; i++)
+    for (int i = 0; i < rowoBufferCount; ++i)
     {
       rowoBuffers.emplace_back(context, sizeof(float) * extent.size());
       rowoBuffers[i].create();
     }
 
-    for (int i = 0; i < rwBufferCount; i++)
+    for (int i = 0; i < rwBufferCount; ++i)
     {
       rwBuffers.emplace_back(context, sizeof(float) * extent.size());
       rwBuffers[i].create();
@@ -425,12 +425,12 @@ namespace ger
     std::vector<vk::DescriptorBufferInfo> bufferInfos(numBuffers);
     bufferInfos[0] = vk::DescriptorBufferInfo(uniformBuffer, 0, sizeof(UniformBufferObject));
 
-    for (int i = 0; i < rowoBufferCount; i++)
+    for (int i = 0; i < rowoBufferCount; ++i)
     {
       bufferInfos[1 + i] = vk::DescriptorBufferInfo(rowoBuffers[i].SSBuffer, 0, rowoBuffers[i].size);
     }
 
-    for (int i = 0; i < rwBufferCount; i++)
+    for (int i = 0; i < rwBufferCount; ++i)
     {
       vk::DeviceSize bufferSize = rwBuffers[i].size;
       bufferInfos[1 + i + rowoBufferCount] = vk::DescriptorBufferInfo(rwBuffers[i].SSBufferA, 0, bufferSize);
@@ -440,18 +440,18 @@ namespace ger
     std::vector<vk::WriteDescriptorSet> descriptorWrites;
     descriptorWrites.reserve(2 * numBuffers);
 
-    for (int n = 0; n < 2; n++)
+    for (int n = 0; n < 2; ++n)
     {
       descriptorWrites.push_back(vk::WriteDescriptorSet(
           descriptorSets[n], 0, 0, 1, vk::DescriptorType::eUniformBuffer, nullptr, &bufferInfos[0]));
 
-      for (int i = 0; i < rowoBufferCount; i++)
+      for (int i = 0; i < rowoBufferCount; ++i)
       {
         descriptorWrites.push_back(vk::WriteDescriptorSet(
             descriptorSets[n], 1 + i, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &bufferInfos[1 + i]));
       }
 
-      for (int i = 0; i < rwBufferCount; i++)
+      for (int i = 0; i < rwBufferCount; ++i)
       {
         descriptorWrites.push_back(vk::WriteDescriptorSet(
             descriptorSets[n], 1 + i + rowoBufferCount, 0, 1, vk::DescriptorType::eStorageBuffer,
@@ -518,7 +518,7 @@ namespace ger
     constexpr ivec2 next8[8] = {ivec2(0, 1), ivec2(1, 1), ivec2(1, 0), ivec2(1, -1),
                                 ivec2(0, -1), ivec2(-1, -1), ivec2(-1, 0), ivec2(-1, 1)};
 
-    for (int i = 0; i < task.config.iters; i++)
+    for (int i = 0; i < task.config.iters; ++i)
     {
       const auto &params = task.config;
       const auto &u = task.data.uplift;
@@ -603,8 +603,8 @@ namespace ger
       };
 
 #pragma omp parallel for collapse(2)
-      for (uint32 globalInvocationID_x = 0; globalInvocationID_x < nx; globalInvocationID_x++)
-        for (uint32 globalInvocationID_y = 0; globalInvocationID_y < ny; globalInvocationID_y++)
+      for (uint32 globalInvocationID_y = 0; globalInvocationID_y < ny; ++globalInvocationID_y)
+        for (uint32 globalInvocationID_x = 0; globalInvocationID_x < nx; ++globalInvocationID_x)
         {
           ivec2 p = ivec2(globalInvocationID_x, globalInvocationID_y);
           if (p.x >= nx || p.y >= ny)
