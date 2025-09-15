@@ -9,10 +9,10 @@
 
 namespace ger {
 
-class Mesh
+class GEROSIO_API Mesh
   {
   public:
-    static Mesh createPoissonDiskSampled(float minDist, float aspectRatio = 1.0f, uint32_t seed = std::ranlux24_base::default_seed, uint32_t maxAttempts = 30);
+    static Mesh createPoissonDiskSampled(float frequency, float aspectRatio = 1.0f, uint32_t seed = std::ranlux24_base::default_seed, uint32_t maxAttempts = 30);
 
     Mesh() = delete;
     explicit Mesh(std::vector<float> &&points);

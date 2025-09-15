@@ -18,4 +18,10 @@ namespace ger
 
     bool operator==(const Extent& other) const = default;
   };
+
+  enum GEROSIO_API Result {
+    SUCCESS,
+    ERROR_VULKAN,
+    ERROR_GENERIC,
+  };
 }

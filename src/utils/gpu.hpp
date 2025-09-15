@@ -28,7 +28,7 @@ namespace ger::gpu
     return context.device().createShaderModule(createInfo);
   }
 
-  struct RoWoBuffer
+  struct StaticBuffer
   {
     size_t size;
     vk::Buffer SSBuffer = nullptr;
@@ -37,7 +37,7 @@ namespace ger::gpu
     vk::DeviceMemory stagingBufferMemory = nullptr;
     void *stagingBufferMaped = nullptr;
 
-    RoWoBuffer(const Context &context, size_t size) : context(context), size(size) {}
+    StaticBuffer(const Context &context, size_t size) : context(context), size(size) {}
 
     void create()
   {
@@ -83,7 +83,7 @@ namespace ger::gpu
     const Context &context;
   };
 
-  struct RWBuffer
+  struct SwitchBuffer
   {
     size_t size;
     vk::Buffer SSBufferA = nullptr;
@@ -94,7 +94,7 @@ namespace ger::gpu
     vk::DeviceMemory stagingBufferMemory = nullptr;
     void *stagingBufferMaped = nullptr;
 
-    RWBuffer(const Context &context, size_t size) : context(context), size(size) {}
+    SwitchBuffer(const Context &context, size_t size) : context(context), size(size) {}
 
     void create()
   {

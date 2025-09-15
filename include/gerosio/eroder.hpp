@@ -3,6 +3,7 @@
 #include "gerosio/core.hpp"
 #include "gerosio/context.hpp"
 
+#include <future>
 #include <memory>
 #include <span>
 
@@ -38,17 +39,14 @@ namespace ger
       float dt = 50.0f;
     };
 
-    struct Results
-    {
-    };
-
     const Context &context;
     const Extent extent;
 
     Eroder(const Context &context, const Extent extent);
     ~Eroder();
 
-    void erode(Data data, Config config, std::function<void(const Results)> callback);
+    void erode(Data data, Config config, std::function<void(const Result)> callback);
+    std::future<Result> erode(Data data, Config config);
 
   private:
     class BackendStrategy;

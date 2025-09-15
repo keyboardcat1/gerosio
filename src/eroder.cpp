@@ -18,13 +18,13 @@ namespace ger
     {
       Data data;
       Config config;
-      std::function<void(const Results)> callback;
+      std::function<void(const Result)> callback;
     };
 
     BackendStrategy(const Context &context, const Extent &extent);
     virtual ~BackendStrategy() = default;
 
-    void erode(Data data, Config config, std::function<void(const Results)> callback);
+    void erode(Data data, Config config, std::function<void(const Result)> callback);
 
   protected:
     const Context &context;
@@ -64,13 +64,13 @@ namespace ger
     vk::DeviceMemory uniformBufferMemory = nullptr;
     void *uniformBufferMaped = nullptr;
 
-    const size_t rowoBufferCount = 1;
-    std::vector<gpu::RoWoBuffer> rowoBuffers;
+    const size_t staticBufferCount = 1;
+    std::vector<gpu::StaticBuffer> staticBuffers;
 
-    const size_t rwBufferCount = 2;
-    std::vector<gpu::RWBuffer> rwBuffers;
+    const size_t switchBufferCount = 2;
+    std::vector<gpu::SwitchBuffer> switchBuffers;
 
-    const size_t numBuffers = 1 + rowoBufferCount + 2 * rwBufferCount;
+    const size_t numBuffers = 1 + staticBufferCount + 2 * switchBufferCount;
 
     vk::DescriptorPool descriptorPool = nullptr;
     std::vector<vk::DescriptorSet> descriptorSets;
@@ -120,7 +120,7 @@ namespace ger
   {
   }
 
-  void Eroder::erode(Data data, Config config, std::function<void(const Results)> callback)
+  void Eroder::erode(Data data, Config config, std::function<void(const Result)> callback)
   {
     if (data.height.size() < extent.size() || data.drainageArea.size() < extent.size() ||
         data.uplift.size() < extent.size())
@@ -130,11 +130,18 @@ namespace ger
     return pStrategy->erode(std::move(data), std::move(config), std::move(callback));
   }
 
+  std::future<Result> Eroder::erode(Data data, Config config) {
+    auto promise = std::make_shared<std::promise<Result>>();
+    std::future<Result> future = promise->get_future();
+    erode(std::move(data), std::move(config), [promise](auto out) { promise->set_value(out); });
+    return future;
+  }
+
   Eroder::BackendStrategy::BackendStrategy(const Context &context, const Extent &extent) : context(context), extent(extent)
   {
   }
 
-  void Eroder::BackendStrategy::erode(Data data, Config config, std::function<void(const Results)> callback)
+  void Eroder::BackendStrategy::erode(Data data, Config config, std::function<void(const Result)> callback)
   {
     auto task = std::bind(&BackendStrategy::processTask, this,
                           Task{std::move(data), std::move(config), std::move(callback)});
@@ -171,14 +178,14 @@ namespace ger
     context.device().destroyBuffer(uniformBuffer);
     context.device().freeMemory(uniformBufferMemory);
 
-    for (auto &rowoBuffer : rowoBuffers)
+    for (auto &staticBuffer : staticBuffers)
     {
-      rowoBuffer.destroy();
+      staticBuffer.destroy();
     }
 
-    for (auto &rwBuffer : rwBuffers)
+    for (auto &switchBuffer : switchBuffers)
     {
-      rwBuffer.destroy();
+      switchBuffer.destroy();
     }
 
     context.device().destroyPipelineLayout(pipelineLayout);
@@ -193,9 +200,9 @@ namespace ger
                       computeCmdBuffer = commandBuffers[1],
                       downloadCmdBuffer = commandBuffers[2];
 
-    gpu::RoWoBuffer &upliftBuffer = rowoBuffers[0];
-    gpu::RWBuffer &heightBuffer = rwBuffers[0];
-    gpu::RWBuffer &drainageAreaBuffer = rwBuffers[1];
+    gpu::StaticBuffer &upliftBuffer = staticBuffers[0];
+    gpu::SwitchBuffer &heightBuffer = switchBuffers[0];
+    gpu::SwitchBuffer &drainageAreaBuffer = switchBuffers[1];
 
     UniformBufferObject uniformBufferObject{
         .erosionMode = task.config.erosionMode,
@@ -220,34 +227,34 @@ namespace ger
 
     // UPLOAD
     uploadCmdBuffer.begin(beginInfo);
-    for (auto &rowoBuffer : rowoBuffers)
+    for (auto &staticBuffer : staticBuffers)
     {
-      const vk::BufferCopy copyRegion(0, 0, rowoBuffer.size);
-      uploadCmdBuffer.copyBuffer(rowoBuffer.stagingBuffer, rowoBuffer.SSBuffer, copyRegion);
+      const vk::BufferCopy copyRegion(0, 0, staticBuffer.size);
+      uploadCmdBuffer.copyBuffer(staticBuffer.stagingBuffer, staticBuffer.SSBuffer, copyRegion);
       vk::BufferMemoryBarrier uploadBufferBarrier(
           vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eShaderRead,
           VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-          rowoBuffer.SSBuffer, 0, VK_WHOLE_SIZE);
+          staticBuffer.SSBuffer, 0, VK_WHOLE_SIZE);
       uploadCmdBuffer.pipelineBarrier(
           vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eComputeShader,
           {}, {}, uploadBufferBarrier, {});
     }
-    for (auto &rwBuffer : rwBuffers)
+    for (auto &switchBuffer : switchBuffers)
     {
-      vk::BufferCopy copyRegion(0, 0, rwBuffer.size);
-      uploadCmdBuffer.copyBuffer(rwBuffer.stagingBuffer, rwBuffer.SSBufferA, copyRegion);
+      vk::BufferCopy copyRegion(0, 0, switchBuffer.size);
+      uploadCmdBuffer.copyBuffer(switchBuffer.stagingBuffer, switchBuffer.SSBufferA, copyRegion);
       vk::BufferMemoryBarrier uploadBufferBarrierA(
           vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eShaderRead,
           VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-          rwBuffer.SSBufferA, 0, VK_WHOLE_SIZE);
+          switchBuffer.SSBufferA, 0, VK_WHOLE_SIZE);
       uploadCmdBuffer.pipelineBarrier(
           vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eComputeShader,
           {}, {}, uploadBufferBarrierA, {});
-      uploadCmdBuffer.copyBuffer(rwBuffer.stagingBuffer, rwBuffer.SSBufferB, copyRegion);
+      uploadCmdBuffer.copyBuffer(switchBuffer.stagingBuffer, switchBuffer.SSBufferB, copyRegion);
       vk::BufferMemoryBarrier uploadBufferBarrierB(
           vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eShaderRead,
           VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-          rwBuffer.SSBufferB, 0, VK_WHOLE_SIZE);
+          switchBuffer.SSBufferB, 0, VK_WHOLE_SIZE);
       uploadCmdBuffer.pipelineBarrier(
           vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eComputeShader,
           {}, {}, uploadBufferBarrierB, {});
@@ -266,12 +273,12 @@ namespace ger
                                           descriptorSets[pingPong], {});
       computeCmdBuffer.dispatch(groupCountX, groupCountY, 1);
 
-      for (auto &rwBuffer : rwBuffers)
+      for (auto &switchBuffer : switchBuffers)
       {
         vk::BufferMemoryBarrier barrier(
             vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead,
             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-            pingPong ? rwBuffer.SSBufferA : rwBuffer.SSBufferB, 0, VK_WHOLE_SIZE);
+            pingPong ? switchBuffer.SSBufferA : switchBuffer.SSBufferB, 0, VK_WHOLE_SIZE);
         computeCmdBuffer.pipelineBarrier(
             vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader,
             {}, {}, barrier, {});
@@ -280,23 +287,24 @@ namespace ger
       pingPong = !pingPong;
     }
 
-    for (auto &rowoBuffer : rowoBuffers)
+    // prepare for download
+    for (auto &staticBuffer : staticBuffers)
     {
       vk::BufferMemoryBarrier downloadBufferBarrier(
           vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eTransferRead,
           VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-          rowoBuffer.SSBuffer, 0, VK_WHOLE_SIZE);
+          staticBuffer.SSBuffer, 0, VK_WHOLE_SIZE);
       computeCmdBuffer.pipelineBarrier(
           vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eTransfer,
           {}, {}, downloadBufferBarrier, {});
     }
 
-    for (auto &rwBuffer : rwBuffers)
+    for (auto &switchBuffer : switchBuffers)
     {
       vk::BufferMemoryBarrier downloadBufferBarrier(
           vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eTransferRead,
           VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-          !pingPong ? rwBuffer.SSBufferA : rwBuffer.SSBufferB, 0, VK_WHOLE_SIZE);
+          !pingPong ? switchBuffer.SSBufferA : switchBuffer.SSBufferB, 0, VK_WHOLE_SIZE);
       computeCmdBuffer.pipelineBarrier(
           vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eTransfer,
           {}, {}, downloadBufferBarrier, {});
@@ -305,11 +313,11 @@ namespace ger
 
     // DOWNLOAD
     downloadCmdBuffer.begin(beginInfo);
-    for (auto &rwBuffer : rwBuffers)
+    for (auto &switchBuffer : switchBuffers)
     {
-      vk::BufferCopy copyRegion(0, 0, rwBuffer.size);
-      downloadCmdBuffer.copyBuffer(!pingPong ? rwBuffer.SSBufferA : rwBuffer.SSBufferB,
-                                   rwBuffer.stagingBuffer, copyRegion);
+      vk::BufferCopy copyRegion(0, 0, switchBuffer.size);
+      downloadCmdBuffer.copyBuffer(!pingPong ? switchBuffer.SSBufferA : switchBuffer.SSBufferB,
+                                   switchBuffer.stagingBuffer, copyRegion);
     }
     downloadCmdBuffer.end();
 
@@ -327,13 +335,13 @@ namespace ger
 
     if (context.device().waitForFences(downloadCompleteFence, VK_TRUE, UINT64_MAX) != vk::Result::eSuccess)
     {
-      throw std::runtime_error("VkWaitForFences failed!");
+      task.callback(ERROR_VULKAN);
     }
 
     std::memcpy(task.data.height.data(), heightBuffer.stagingBufferMaped, heightBuffer.size);
     std::memcpy(task.data.drainageArea.data(), drainageAreaBuffer.stagingBufferMaped, drainageAreaBuffer.size);
 
-    task.callback(Results{});
+    task.callback(SUCCESS);
   }
 
   void Eroder::GPUStrategy::createDescriptorSetLayout()
@@ -342,7 +350,7 @@ namespace ger
     layoutBindings[0] = vk::DescriptorSetLayoutBinding(
         0, vk::DescriptorType::eUniformBuffer, 1, vk::ShaderStageFlagBits::eCompute);
 
-    for (int i = 0; i < rowoBufferCount + 2 * rwBufferCount; ++i)
+    for (int i = 0; i < staticBufferCount + 2 * switchBufferCount; ++i)
     {
       layoutBindings[1 + i] = vk::DescriptorSetLayoutBinding(
           1 + i, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute);
@@ -393,16 +401,16 @@ namespace ger
     context.device().bindBufferMemory(uniformBuffer, uniformBufferMemory, 0);
     uniformBufferMaped = context.device().mapMemory(uniformBufferMemory, 0, sizeof(UniformBufferObject));
 
-    for (int i = 0; i < rowoBufferCount; ++i)
+    for (int i = 0; i < staticBufferCount; ++i)
     {
-      rowoBuffers.emplace_back(context, sizeof(float) * extent.size());
-      rowoBuffers[i].create();
+      staticBuffers.emplace_back(context, sizeof(float) * extent.size());
+      staticBuffers[i].create();
     }
 
-    for (int i = 0; i < rwBufferCount; ++i)
+    for (int i = 0; i < switchBufferCount; ++i)
     {
-      rwBuffers.emplace_back(context, sizeof(float) * extent.size());
-      rwBuffers[i].create();
+      switchBuffers.emplace_back(context, sizeof(float) * extent.size());
+      switchBuffers[i].create();
     }
   }
 
@@ -410,7 +418,7 @@ namespace ger
   {
     std::vector<vk::DescriptorPoolSize> poolSizes = {
         vk::DescriptorPoolSize(vk::DescriptorType::eUniformBuffer, 2),
-        vk::DescriptorPoolSize(vk::DescriptorType::eStorageBuffer, 2 * static_cast<uint32_t>(rowoBufferCount + 2 * rwBufferCount))};
+        vk::DescriptorPoolSize(vk::DescriptorType::eStorageBuffer, 2 * static_cast<uint32_t>(staticBufferCount + 2 * switchBufferCount))};
 
     vk::DescriptorPoolCreateInfo poolInfo({}, 2, poolSizes);
     descriptorPool = context.device().createDescriptorPool(poolInfo);
@@ -425,16 +433,16 @@ namespace ger
     std::vector<vk::DescriptorBufferInfo> bufferInfos(numBuffers);
     bufferInfos[0] = vk::DescriptorBufferInfo(uniformBuffer, 0, sizeof(UniformBufferObject));
 
-    for (int i = 0; i < rowoBufferCount; ++i)
+    for (int i = 0; i < staticBufferCount; ++i)
     {
-      bufferInfos[1 + i] = vk::DescriptorBufferInfo(rowoBuffers[i].SSBuffer, 0, rowoBuffers[i].size);
+      bufferInfos[1 + i] = vk::DescriptorBufferInfo(staticBuffers[i].SSBuffer, 0, staticBuffers[i].size);
     }
 
-    for (int i = 0; i < rwBufferCount; ++i)
+    for (int i = 0; i < switchBufferCount; ++i)
     {
-      vk::DeviceSize bufferSize = rwBuffers[i].size;
-      bufferInfos[1 + i + rowoBufferCount] = vk::DescriptorBufferInfo(rwBuffers[i].SSBufferA, 0, bufferSize);
-      bufferInfos[1 + i + rowoBufferCount + rwBufferCount] = vk::DescriptorBufferInfo(rwBuffers[i].SSBufferB, 0, bufferSize);
+      vk::DeviceSize bufferSize = switchBuffers[i].size;
+      bufferInfos[1 + i + staticBufferCount] = vk::DescriptorBufferInfo(switchBuffers[i].SSBufferA, 0, bufferSize);
+      bufferInfos[1 + i + staticBufferCount + switchBufferCount] = vk::DescriptorBufferInfo(switchBuffers[i].SSBufferB, 0, bufferSize);
     }
 
     std::vector<vk::WriteDescriptorSet> descriptorWrites;
@@ -445,21 +453,21 @@ namespace ger
       descriptorWrites.push_back(vk::WriteDescriptorSet(
           descriptorSets[n], 0, 0, 1, vk::DescriptorType::eUniformBuffer, nullptr, &bufferInfos[0]));
 
-      for (int i = 0; i < rowoBufferCount; ++i)
+      for (int i = 0; i < staticBufferCount; ++i)
       {
         descriptorWrites.push_back(vk::WriteDescriptorSet(
             descriptorSets[n], 1 + i, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &bufferInfos[1 + i]));
       }
 
-      for (int i = 0; i < rwBufferCount; ++i)
+      for (int i = 0; i < switchBufferCount; ++i)
       {
         descriptorWrites.push_back(vk::WriteDescriptorSet(
-            descriptorSets[n], 1 + i + rowoBufferCount, 0, 1, vk::DescriptorType::eStorageBuffer,
-            nullptr, &bufferInfos[1 + i + rowoBufferCount + n * rwBufferCount]));
+            descriptorSets[n], 1 + i + staticBufferCount, 0, 1, vk::DescriptorType::eStorageBuffer,
+            nullptr, &bufferInfos[1 + i + staticBufferCount + n * switchBufferCount]));
 
         descriptorWrites.push_back(vk::WriteDescriptorSet(
-            descriptorSets[n], 1 + i + rowoBufferCount + rwBufferCount, 0, 1, vk::DescriptorType::eStorageBuffer,
-            nullptr, &bufferInfos[1 + i + rowoBufferCount + (!n) * rwBufferCount]));
+            descriptorSets[n], 1 + i + staticBufferCount + switchBufferCount, 0, 1, vk::DescriptorType::eStorageBuffer,
+            nullptr, &bufferInfos[1 + i + staticBufferCount + (!n) * switchBufferCount]));
       }
     }
 
@@ -651,6 +659,6 @@ namespace ger
     std::copy(h_out.begin(), h_out.end(), task.data.height.begin());
     std::copy(da_out.begin(), da_out.end(), task.data.drainageArea.begin());
 
-    task.callback(Results{});
+    task.callback(SUCCESS);
   }
 }

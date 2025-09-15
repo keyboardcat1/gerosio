@@ -31,12 +31,13 @@ int main()
   ger::Context gpuContext = ger::Context::createWithGPU();
   ger::Context cpuContext = ger::Context::createWithoutGPU();
 
+  ger::Folder folder(cpuContext, extent);
+  ger::Eroder eroder(gpuContext, extent);
+
   std::vector<float> compression(size * 2, 0.0f);
-  std::span<float> compressionSpan(compression.data(), compression.size());
   std::vector<float> uplift(size, 0.0f);
-  std::span<float> upliftSpan(uplift.data(), uplift.size());
-  std::vector<float> uplift2(size, 0.0f);
-  std::span<float> upliftSpan2(uplift2.data(), uplift2.size());
+  std::vector<float> height(size, 0.0);
+  std::vector<float> drainageArea(size, 0.0);
 
   for (int i = 0; i < size; ++i)
   {
@@ -48,102 +49,42 @@ int main()
     compression[2 * i] = C_x, compression[2 * i + 1] = C_y;
   }
 
-  auto mesh = ger::Mesh::createPoissonDiskSampled(0.15);
-  auto preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
+  std::vector<float> uplift_tmp(size, 0.0f);
+  for (auto [frequency, speed] :
+       std::vector<std::pair<float, float>>{{6.7, 1.5}, {10, 1.0}, {67, 0.5}})
+  {
+    auto mesh = ger::Mesh::createPoissonDiskSampled(frequency);
+    auto preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
+    folder.fold(
+              {
+                  .preSkeleton = preSkeleton,
+                  .compression = compression,
+                  .uplift = uplift_tmp,
+              },
+              {speed})
+        .wait();
 
-  std::promise<void> promise;
-  std::future<void> future = promise.get_future();
-
-  ger::Folder folder(cpuContext, extent);
-  folder.fold(
-      {
-          .preSkeleton = preSkeleton,
-          .compression = compressionSpan,
-          .uplift = upliftSpan,
-      },
-      {1.5f},
-      [&promise](auto out)
-      {
-        promise.set_value();
-      });
-  future.wait();
-
-  mesh = ger::Mesh::createPoissonDiskSampled(0.10);
-  preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
-
-  promise = std::promise<void>();
-  future = promise.get_future();
-
-  folder.fold(
-      {
-          .preSkeleton = preSkeleton,
-          .compression = compressionSpan,
-          .uplift = upliftSpan2,
-      },
-      {1.5f},
-      [&promise](auto out)
-      {
-        promise.set_value();
-      });
-  future.wait();
-
-  std::transform(uplift.begin(), uplift.end(), uplift2.begin(), uplift.begin(), std::plus<float>()); // plus in fold()?
-
-  mesh = ger::Mesh::createPoissonDiskSampled(0.015);
-  preSkeleton = ger::Folder::PreSkeleton(extent, mesh);
-
-  promise = std::promise<void>();
-  future = promise.get_future();
-
-  folder.fold(
-      {
-          .preSkeleton = preSkeleton,
-          .compression = compressionSpan,
-          .uplift = upliftSpan2,
-      },
-      {0.5f},
-      [&promise](auto out)
-      {
-        promise.set_value();
-      });
-  future.wait();
-
-  std::transform(uplift.begin(), uplift.end(), uplift2.begin(), uplift.begin(), std::plus<float>()); // plus in fold()?
+    std::transform(uplift.begin(), uplift.end(), uplift_tmp.begin(), uplift.begin(), std::plus<float>());
+  }
 
   write_grayscale_image(uplift, extent.height, extent.width, "uplift.pgm");
 
-  std::vector<float> height(size, 0.0);
-  std::span<float> heightSpan(height.data(), height.size());
-  std::vector<float> drainageArea(size, 0.0);
-  std::span<float> drainageAreaSpan(drainageArea.data(), drainageArea.size());
-
-  ger::Eroder::Config config{
-      .iters = 2000,
-      .erosionMode = ger::Eroder::DEBRIS_FLOW,
-      .cellSize = 500.0f,
-      .u = 0.1f,
-      .k = 0.005f,
-      .k_d = 0.00f,
-      .k_h = 0.00};
-
-  promise = std::promise<void>();
-  future = promise.get_future();
-
-  ger::Eroder eroder(gpuContext, extent);
   eroder.erode(
-      {
-          .uplift = upliftSpan,
-          .height = heightSpan,
-          .drainageArea = drainageAreaSpan,
-      },
-      config,
-      [&promise](auto out)
-      {
-        promise.set_value();
-      });
-  future.wait();
+            {
+                .uplift = uplift,
+                .height = height,
+                .drainageArea = drainageArea,
+            },
+            {.iters = 2000,
+             .erosionMode = ger::Eroder::DEBRIS_FLOW,
+             .cellSize = 500.0f,
+             .u = 0.01f,
+             .k = 0.005f,
+             .k_d = 0.00f,
+             .k_h = 0.00})
+      .wait();
 
-  write_grayscale_image(heightSpan, extent.width, extent.height, "height.pgm");
+  write_grayscale_image(height, extent.width, extent.height, "height.pgm");
 
   return EXIT_SUCCESS;
 }

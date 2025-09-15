@@ -5,6 +5,7 @@
 #include "gerosio/mesh.hpp"
 
 #include <array>
+#include <future>
 #include <memory>
 
 namespace ger
@@ -27,18 +28,15 @@ namespace ger
       float foldingSpeed;
     };
 
-    struct Results
-    {
-    };
-
     const Context &context;
     const Extent extent;
 
     Folder(const Context &context, const Extent extent);
     ~Folder();
 
-    void fold(Data maps, Config config, std::function<void(const Results)> callback);
-
+    void fold(Data maps, Config config, std::function<void(const Result)> callback);
+    std::future<Result> fold(Data maps, Config config);
+    
   private:
     class BackendStrategy;
     class GPUStrategy;

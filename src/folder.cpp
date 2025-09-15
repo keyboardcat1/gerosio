@@ -20,13 +20,13 @@ namespace ger
     {
       Data data;
       Config config;
-      std::function<void(const Results)> callback;
+      std::function<void(const Result)> callback;
     };
 
     BackendStrategy(const Context &context, const Extent &extent);
     virtual ~BackendStrategy() = default;
 
-    void fold(Data maps, Config config, std::function<void(const Results)> callback);
+    void fold(Data maps, Config config, std::function<void(const Result)> callback);
 
   protected:
     const Context &context;
@@ -236,7 +236,7 @@ namespace ger
   {
   }
 
-  void Folder::fold(Data data, Config config, std::function<void(const Results)> callback)
+  void Folder::fold(Data data, Config config, std::function<void(const Result)> callback)
   {
     if (data.uplift.size() < extent.size())
     {
@@ -253,11 +253,20 @@ namespace ger
     return pStrategy->fold(std::move(data), std::move(config), std::move(callback));
   }
 
+  std::future<Result> Folder::fold(Data data, Config config)
+  {
+    auto promise = std::make_shared<std::promise<Result>>();
+    std::future<Result> future = promise->get_future();
+    fold(std::move(data), std::move(config), [promise](auto out)
+         { promise->set_value(out); });
+    return future;
+  }
+
   Folder::BackendStrategy::BackendStrategy(const Context &context, const Extent &extent) : context(context), extent(extent)
   {
   }
 
-  void Folder::BackendStrategy::fold(Data data, Config config, std::function<void(const Results)> callback)
+  void Folder::BackendStrategy::fold(Data data, Config config, std::function<void(const Result)> callback)
   {
     auto task = std::bind(&BackendStrategy::processTask, this,
                           Task{std::move(data), std::move(config), std::move(callback)});
@@ -411,12 +420,12 @@ namespace ger
       for (int x = 0; x < extent.width; ++x)
       {
         auto id = x + y * extent.width;
-        float u  = 0.5f * task.config.foldingSpeed * magn_compression[id] * (1 + std::cos(M_PIf32 * topSkeleton[id] / (topSkeleton[id] + bottomSkeleton[id])));
+        float u = 0.5f * task.config.foldingSpeed * magn_compression[id] * (1 + std::cos(M_PIf32 * topSkeleton[id] / (topSkeleton[id] + bottomSkeleton[id])));
         u = std::isfinite(u) ? u : 0;
         uplift[id] = u;
       }
 
-    task.callback(Results{});
+    task.callback(SUCCESS);
   }
 
   void Folder::CPUStrategy::jumpFloodAlgorithm(std::vector<float> &distanceMap)

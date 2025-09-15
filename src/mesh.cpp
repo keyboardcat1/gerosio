@@ -8,13 +8,17 @@
 namespace ger
 {
 
-  Mesh Mesh::createPoissonDiskSampled(float minDist, float aspectRatio, uint32_t seed, uint32_t maxAttempts)
+  Mesh Mesh::createPoissonDiskSampled(float frequency, float aspectRatio, uint32_t seed, uint32_t maxAttempts)
   {
+    if (frequency <= 0)
+    {
+      throw std::invalid_argument("Frequency cannot be negative.");
+    }
     std::ranlux24_base rng(seed);
     std::vector<glm::vec2> vec2s =
         blue_noise::bridson_2d::poisson_disc_sampling<glm::vec2, std::ranlux24_base>(
             blue_noise::bridson_2d::config{aspectRatio <= 1.0f ? aspectRatio : 1.0f, aspectRatio > 1.0f ? 1.0f / aspectRatio : 1.0f,
-                                           minDist, static_cast<int32_t>(maxAttempts)},
+                                           1.0f/frequency, static_cast<int32_t>(maxAttempts)},
             rng);
 
     float *pFloat = reinterpret_cast<float *>(vec2s.data());
